@@ -189,8 +189,7 @@ body{font-family:'Noto Sans JP',sans-serif;background:#F1F5F9;color:#111827;disp
     <div><div class="logo-title">Beauty Analytics</div><div class="logo-sub">売上ダッシュボード</div></div>
   </div>
   <div class="hdr-tabs">
-    <button class="hdr-tab active" data-c="全院">全院</button>
-    <button class="hdr-tab" data-c="心斎橋">心斎橋</button>
+    <button class="hdr-tab active" data-c="心斎橋">心斎橋</button>
     <button class="hdr-tab" data-c="新宿">新宿</button>
     <button class="hdr-tab" data-c="福岡">福岡</button>
   </div>
@@ -205,6 +204,12 @@ body{font-family:'Noto Sans JP',sans-serif;background:#F1F5F9;color:#111827;disp
         <span id="histArrow" style="font-size:9px;transition:transform .2s">▶</span>
       </div>
       <div id="histList" style="display:none;margin-top:4px"></div>
+    </div>
+    <div style="padding:8px 8px 4px">
+      <button id="summaryBtn" class="cat-btn" onclick="selPage('summary')">
+        <i data-lucide="table-2" style="width:14px;height:14px"></i>
+        <span class="cat-nm">集計表</span>
+      </button>
     </div>
     <div class="cat-lbl">施術カテゴリ</div>
     <div class="cat-list" id="catList"></div>
@@ -340,7 +345,7 @@ const CP_KW = ["キャンペーン","ゲリラ","フェア","スキンチケッ�
 const SET_PAT = /[+×＋]/;
 
 // ═══ State ═══════════════════════════════════════════════
-const S = {db:null,SQL:null,clinic:"全院",cat:null,sub:null,tMonth:null,file:null,chart:null,pvItems:null,pvMeta:null,clItems:null,clIdx:0,clMode:'other',page:'dash',bdSrc:null,_rvKey:null,_fileBuf:null};
+const S = {db:null,SQL:null,clinic:"心斎橋",cat:null,sub:null,tMonth:null,file:null,chart:null,pvItems:null,pvMeta:null,clItems:null,clIdx:0,clMode:'other',page:'dash',bdSrc:null,_rvKey:null,_fileBuf:null,sumMonth:null};
 
 // ═══ IndexedDB ═══════════════════════════════════════════
 async function idbOpen(){return new Promise((r,j)=>{const q=indexedDB.open("beauty-v2",1);q.onupgradeneeded=e=>e.target.result.createObjectStore("s");q.onsuccess=e=>r(e.target.result);q.onerror=j;});}
@@ -704,6 +709,8 @@ function renderSB(){
     return h;
   }).join("");
   document.getElementById("unconfBanner").style.display="none";
+  const sb=document.getElementById("summaryBtn");
+  if(sb) sb.classList.toggle("active",S.page==='summary');
   if(window.lucide) lucide.createIcons();
 }
 
@@ -745,12 +752,105 @@ function renderOtherView(dash){
 }
 
 // ═══ Render Main ═════════════════════════════════════════
+function renderSummary(){
+  const el=document.getElementById("listPage");
+  const wh=S.clinic&&S.clinic!=='全院'?' WHERE clinic=?':'';
+  const margs=S.clinic&&S.clinic!=='全院'?[S.clinic]:[];
+  const months=q(`SELECT DISTINCT year_month FROM records${wh} ORDER BY year_month DESC`,margs).map(r=>r[0]);
+  if(!months.length){
+    el.innerHTML=`<div style="padding:60px;text-align:center;color:#94A3B8;font-size:13px">データがありません。まずExcelをアップロードしてください。</div>`;
+    return;
+  }
+  if(!S.sumMonth||!months.includes(S.sumMonth)) S.sumMonth=months[0];
+  const ym=S.sumMonth;
+
+  const dispCats=CATS.filter(c=>c.name!=='要確認'&&c.name!=='除外');
+  const rowsData=[];
+  for(const cat of dispCats){
+    const rows=q(`SELECT source,SUM(cnt),SUM(revenue) FROM records WHERE category=? AND year_month=? ${cw()} GROUP BY source`,cp(cat.name,ym));
+    let tn=0,rn=0,tcp=0,rcp=0,tm=0,rm=0;
+    for(const [src,cnt,rev] of rows){
+      if(src==='通常'){tn+=cnt||0;rn+=rev||0;}
+      else if(src==='CP'){tcp+=cnt||0;rcp+=rev||0;}
+      else if(src==='媒体'){tm+=cnt||0;rm+=rev||0;}
+    }
+    const tc=tn+tcp+tm, tr=rn+rcp+rm;
+    if(tc===0&&tr===0) continue;
+    rowsData.push({name:cat.name,tn,rn,tcp,rcp,tm,rm,tc,tr});
+  }
+
+  const tot={tn:0,rn:0,tcp:0,rcp:0,tm:0,rm:0,tc:0,tr:0};
+  for(const r of rowsData){tot.tn+=r.tn;tot.rn+=r.rn;tot.tcp+=r.tcp;tot.rcp+=r.rcp;tot.tm+=r.tm;tot.rm+=r.rm;tot.tc+=r.tc;tot.tr+=r.tr;}
+
+  const GC={'通常':{bd:'#94A3B8',fg:'#374151'},'CP':{bd:'#F59E0B',fg:'#92400E'},'媒体':{bd:'#60A5FA',fg:'#1E40AF'},'合計':{bd:'#34D399',fg:'#065F46'}};
+  const th2=(label,key)=>{const c=GC[key];return`<th colspan="2" style="padding:10px 8px 8px;text-align:center;background:#fff;color:${c.fg};font-size:12px;font-weight:700;border-top:3px solid ${c.bd};letter-spacing:.3px">${label}</th>`;};
+  const thSub=()=>`<th style="padding:5px 14px;text-align:right;background:#FAFAFA;color:#9CA3AF;font-size:11px;font-weight:600;border-bottom:2px solid #E5E7EB">件数</th><th style="padding:5px 14px;text-align:right;background:#FAFAFA;color:#9CA3AF;font-size:11px;font-weight:600;border-bottom:2px solid #E5E7EB">売上</th>`;
+  const numCell=(cnt,rev,bold=false,revBg='')=>{
+    const fw=bold?'font-weight:700;':'font-weight:500;';
+    return`<td style="padding:10px 14px;text-align:right;${fw}color:${cnt?'#374151':'#D1D5DB'};font-size:14px">${cnt||'—'}</td>`+
+           `<td style="padding:10px 14px;text-align:right;${fw}color:${rev?'#065F46':'#D1D5DB'};${revBg}font-size:14px">${rev?'¥'+rev.toLocaleString():'—'}</td>`;
+  };
+
+  const monthOpts=months.map(m=>`<option value="${m}"${m===ym?' selected':''}>${m.replace('-','年')}月</option>`).join('');
+
+  let html=`
+  <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px;flex-wrap:wrap">
+    <h2 style="font-size:16px;font-weight:700;color:#111827">施術別集計表</h2>
+    <span style="font-size:12px;color:#6B7280;font-weight:500">${S.clinic}</span>
+    <div style="margin-left:auto;display:flex;align-items:center;gap:8px">
+      <label style="font-size:11px;color:#6B7280;font-weight:600;white-space:nowrap">対象月</label>
+      <select onchange="S.sumMonth=this.value;renderSummary()" style="padding:7px 12px;border:1.5px solid #E2E8F0;border-radius:8px;font-size:13px;font-family:'Noto Sans JP',sans-serif;color:#374151;background:#fff;cursor:pointer">
+        ${monthOpts}
+      </select>
+    </div>
+  </div>
+  <div style="overflow-x:auto;border-radius:10px;border:1px solid #E5E7EB;box-shadow:0 1px 4px rgba(0,0,0,.06)">
+  <table style="border-collapse:collapse;width:100%;font-family:-apple-system,BlinkMacSystemFont,'Noto Sans JP',sans-serif;background:#fff">
+  <thead>
+    <tr>
+      <th rowspan="2" style="padding:12px 16px;text-align:left;background:#fff;color:#6B7280;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.5px;border-bottom:2px solid #E5E7EB;vertical-align:bottom;min-width:130px">施術</th>
+      ${th2('通常','通常')}${th2('キャンペーン','CP')}${th2('媒体','媒体')}${th2('合計','合計')}
+    </tr>
+    <tr>${thSub()}${thSub()}${thSub()}${thSub()}</tr>
+  </thead>
+  <tbody>`;
+
+  for(const r of rowsData){
+    const ns='padding:11px 16px;text-align:left;font-weight:600;font-size:14px;color:#111827;background:#F9FAFB;border-left:4px solid #374151;border-bottom:1px solid #E5E7EB;';
+    html+=`<tr onmouseover="this.style.background='#F9FAFB'" onmouseout="this.style.background=''">`;
+    html+=`<td style="${ns}">${esc(r.name)}</td>`;
+    html+=numCell(r.tn,r.rn);
+    html+=numCell(r.tcp,r.rcp);
+    html+=numCell(r.tm,r.rm);
+    html+=numCell(r.tc,r.tr,true,'background:#F0FDF4;');
+    html+=`</tr>`;
+  }
+
+  // 合計行
+  html+=`<tr style="background:#F8FAFC;border-top:2px solid #E5E7EB">`;
+  html+=`<td style="padding:12px 16px;font-weight:700;color:#111827;font-size:14px;border-left:4px solid #374151">合計</td>`;
+  html+=numCell(tot.tn,tot.rn,true);
+  html+=numCell(tot.tcp,tot.rcp,true);
+  html+=numCell(tot.tm,tot.rm,true);
+  html+=numCell(tot.tc,tot.tr,true,'background:#D1FAE5;');
+  html+=`</tr></tbody></table></div>`;
+
+  el.innerHTML=html;
+}
+
 function renderMain(){
   if(S.page==='list'){
     document.getElementById("emptyState").style.display="none";
     document.getElementById("dash").style.display="none";
     document.getElementById("listPage").style.display="block";
     renderList();
+    return;
+  }
+  if(S.page==='summary'){
+    document.getElementById("emptyState").style.display="none";
+    document.getElementById("dash").style.display="none";
+    document.getElementById("listPage").style.display="block";
+    renderSummary();
     return;
   }
   document.getElementById("listPage").style.display="none";
